@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>G1370 - Kinetic Aperture</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 20px;
+    background: #071b29;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+}
+
+h1 {
+    color: #64eaff;
+    letter-spacing: 3px;
+}
+
+.hud {
+    max-width: 900px;
+    margin: 20px auto;
+    padding: 15px;
+    display: flex;
+    justify-content: space-around;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: #102e3c;
+    border: 1px solid #36c9e5;
+    border-radius: 10px;
+}
+
+.hud span {
+    color: #63f5d2;
+}
+
+.game-area {
+    position: relative;
+    max-width: 900px;
+    margin: auto;
+    border: 3px solid #42d9ee;
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    background: #061725;
+}
+
+.overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(3,17,29,.95);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+}
+
+.hidden {
+    display: none !important;
+}
+
+button {
+    background: #16bfd5;
+    border: none;
+    padding: 14px 30px;
+    border-radius: 8px;
+    font-weight: bold;
+    font-size: 16px;
+    cursor: pointer;
+    margin: 10px;
+}
+
+button:hover {
+    background: #71f2ff;
+}
+
+.controls {
+    margin: 20px auto;
+    max-width: 900px;
+    padding: 15px;
+    background: #102e3c;
+    border-radius: 10px;
+    line-height: 1.8;
+}
+
+@media(max-width:600px) {
+    body { padding: 8px; }
+    h1 { font-size: 23px; }
+    .hud { font-size: 12px; }
+}
+</style>
+</head>
+
+<body>
+
+<h1>⚙ KINETIC APERTURE</h1>
+<p>Master the momentum. Capture the silhouette.</p>
+
+<div class="hud">
+    <div>LEVEL: <span id="level">1</span></div>
+    <div>TIME: <span id="timer">60</span>s</div>
+    <div>WATER: <span id="water">0</span>%</div>
+    <div>WIND: <span id="wind">STEADY</span></div>
+    <div>SCORE: <span id="score">0</span></div>
+</div>
+
+<div class="game-area">
+
+<canvas id="gameCanvas" width="900" height="500"></canvas>
+
+<div class="overlay" id="startScreen">
+    <h2>KINETIC APERTURE</h2>
+    <p>Control the aperture and capture sharp silhouettes.</p>
+    <button id="startBtn">START GAME</button>
+</div>
+
+<div class="overlay hidden" id="messageScreen">
+    <h2 id="messageTitle">LEVEL COMPLETE!</h2>
+    <p id="messageText"></p>
+    <button id="nextBtn">NEXT LEVEL</button>
+</div>
+
+<div class="overlay hidden" id="endScreen">
+    <h2 id="endTitle">GAME OVER</h2>
+    <p id="endText"></p>
+    <button id="restartBtn">RESTART GAME</button>
+</div>
+
+</div>
+
+<div class="controls">
+    <b>CONTROLS</b><br>
+    ← → Rotate aperture<br>
+    ↑ ↓ Adjust focus<br>
+    SPACE Capture silhouette<br>
+    Mouse: Drag to rotate and click to capture
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+const $ = id => document.getElementById(id);
+
+let running = false;
+let level = 1;
+let score = 0;
+let time = 60;
+let water = 0;
+let elapsed = 0;
+
+let angle = 0;
+let focus = 50;
+let momentum = 0;
+
+let wind = "STEADY";
+let windClock = 0;
+
+let targets = [];
+let particles = [];
+let keys = {};
+
+let lastTime = 0;
+let animation = null;
+
+const aperture = {
+    x: 450,
+    y: 260,
+    radius: 105
+};
+
+// BUTTONS
+
+$("startBtn").addEventListener("click", () => {
+    startGame();
+});
+
+$("nextBtn").addEventListener("click", () => {
+    startLevel(2);
+});
+
+$("restartBtn").addEventListener("click", () => {
+    startGame();
+});
+
+// START GAME
+
+function startGame() {
+    score = 0;
+    startLevel(1);
+}
+
+// LEVEL SETUP
+
+function startLevel(number) {
+
+    cancelAnimationFrame(animation);
+
+    level = number;
+    time = number === 1 ? 60 : 75;
+
+    water = 0;
+    elapsed = 0;
+    angle = 0;
+    focus = 50;
+    momentum = 0;
+    wind = "STEADY";
+    windClock = 0;
+    particles = [];
+
+    targets = number === 1
+        ? [
+            {
+                x: 450,
+                y: 115,
+                angle: 45,
+                focus: 65,
+                captured: false
+            }
+        ]
+        : [
+            {
+                x: 270,
+                y: 115,
+                angle: 45,
+                focus: 65,
+                captured: false
+            },
+            {
+                x: 630,
+                y: 115,
+                angle: -45,
+                focus: 80,
+                captured: false
+            }
+        ];
+
+    $("level").textContent = level;
+
+    $("startScreen").classList.add("hidden");
+    $("messageScreen").classList.add("hidden");
+    $("endScreen").classList.add("hidden");
+
+    running = true;
+
+    lastTime = performance.now();
+
+    updateHUD();
+
+    animation = requestAnimationFrame(gameLoop);
+}
+
+// KEYBOARD
+
+window.addEventListener("keydown", e => {
+
+    keys[e.code] = true;
+
+    if (["ArrowLeft", "ArrowRight", "ArrowUp",
+         "ArrowDown", "Space"].includes(e.code)) {
+        e.preventDefault();
+    }
+
+    if (e.code === "Space" && running) {
+        capture();
+    }
+
+});
+
+window.addEventListener("keyup", e => {
+    keys[e.code] = false;
+});
+
+// MOUSE
+
+let dragging = false;
+
+canvas.addEventListener("pointerdown", e => {
+
+    if (!running) return;
+
+    const rect = canvas.getBoundingClientRect();
+
+    const x = (e.clientX - rect.left) * 900 / rect.width;
+    const y = (e.clientY - rect.top) * 500 / rect.height;
+
+    if (Math.hypot(x - aperture.x, y - aperture.y) < 160) {
+        dragging = true;
+    } else {
+        capture();
+    }
+
+});
+
+canvas.addEventListener("pointermove", e => {
+
+    if (!dragging || !running) return;
+
+    const rect = canvas.getBoundingClientRect();
+
+    const x = (e.clientX - rect.left) * 900 / rect.width;
+    const y = (e.clientY - rect.top) * 500 / rect.height;
+
+    angle = Math.atan2(
+        y - aperture.y,
+        x - aperture.x
+    ) * 180 / Math.PI;
+
+    momentum = 0;
+
+});
+
+window.addEventListener("pointerup", () => {
+    dragging = false;
+});
+
+// GAME LOOP
+
+function gameLoop(timestamp) {
+
+    if (!running) return;
+
+    const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+
+    lastTime = timestamp;
+
+    update(dt);
+    draw();
+
+    if (running) {
+        animation = requestAnimationFrame(gameLoop);
+    }
+}
+
+// UPDATE
+
+function update(dt) {
+
+    elapsed += dt;
+    time -= dt;
+
+    if (time <= 0) {
+        finish(false, "Light faded! Time is over.");
+        return;
+    }
+
+    // Water rises every ten seconds
+
+    water = Math.min(100, Math.floor(elapsed / 10) * 15);
+
+    if (water >= 90) {
+        finish(false, "The rising water submerged the control levers!");
+        return;
+    }
+
+    // Wind cycle
+
+    windClock += dt;
+
+    if (windClock >= 6) {
+
+        windClock = 0;
+
+        const r = Math.random();
+
+        if (r < 0.35) {
+            wind = "GUST";
+        } else if (r < 0.65) {
+            wind = "LULL";
+        } else {
+            wind = "STEADY";
+        }
+
+    }
+
+    // Rotation
+
+    if (keys.ArrowLeft) momentum -= 110 * dt;
+    if (keys.ArrowRight) momentum += 110 * dt;
+
+    if (wind === "GUST") {
+        momentum += (Math.random() - 0.5) * 45 * dt;
+    }
+
+    if (wind === "LULL") {
+        momentum *= Math.pow(0.90, dt * 60);
+    } else {
+        momentum *= Math.pow(0.985, dt * 60);
+    }
+
+    angle += momentum * dt;
+    angle = Math.max(-180, Math.min(180, angle));
+
+    // Focus
+
+    if (keys.ArrowUp) focus += 45 * dt;
+    if (keys.ArrowDown) focus -= 45 * dt;
+
+    focus = Math.max(0, Math.min(100, focus));
+
+    // Particles
+
+    particles.forEach(p => {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+    });
+
+    particles = particles.filter(p => p.life > 0);
+
+    updateHUD();
+}
+
+// CAPTURE
+
+function capture() {
+
+    if (!running) return;
+
+    const target = targets.find(t => !t.captured);
+
+    if (!target) return;
+
+    const angleError = Math.abs(angle - target.angle);
+    const focusError = Math.abs(focus - target.focus);
+
+    if (angleError <= 12 && focusError <= 12) {
+
+        target.captured = true;
+
+        score += 100;
+
+        for (let i = 0; i < 25; i++) {
+
+            particles.push({
+                x: target.x,
+                y: target.y,
+                vx: (Math.random() - 0.5) * 180,
+                vy: (Math.random() - 0.5) * 180,
+                life: 1
+            });
+
+        }
+
+        if (targets.every(t => t.captured)) {
+
+            if (level === 1) {
+
+                running = false;
+
+                $("messageTitle").textContent = "LEVEL 1 COMPLETE!";
+
+                $("messageText").textContent =
+                    "Great work! Prepare for the dual-target challenge.";
+
+                $("nextBtn").textContent = "START LEVEL 2";
+
+                $("messageScreen").classList.remove("hidden");
+
+            } else {
+
+                score += 200;
+
+                finish(true, "Both silhouettes captured successfully!");
+
+            }
+
+        }
+
+    } else {
+
+        score = Math.max(0, score - 10);
+
+    }
+
+    updateHUD();
+}
+
+// HUD
+
+function updateHUD() {
+
+    $("level").textContent = level;
+    $("timer").textContent = Math.ceil(time);
+    $("water").textContent = water;
+    $("wind").textContent = wind;
+    $("score").textContent = score;
+
+}
+
+// BACKGROUND
+
+function drawBackground() {
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, 500);
+
+    gradient.addColorStop(0, "#153b50");
+    gradient.addColorStop(1, "#061725");
+
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 900, 500);
+
+    // Stars
+
+    for (let i = 0; i < 40; i++) {
+
+        ctx.fillStyle = "rgba(255,255,255,.4)";
+        ctx.fillRect((i * 137) % 900, (i * 73) % 220, 2, 2);
+
+    }
+
+    // Platform
+
+    ctx.fillStyle = "#254a59";
+    ctx.fillRect(0, 390, 900, 110);
+
+    ctx.fillStyle = "#477c87";
+    ctx.fillRect(0, 390, 900, 8);
+
+}
+
+// WIND
+
+function drawWind() {
+
+    ctx.strokeStyle = "rgba(120,220,255,.3)";
+
+    for (let i = 0; i < 8; i++) {
+
+        let x = (elapsed * 65 + i * 145) % 900;
+
+        ctx.beginPath();
+        ctx.moveTo(x, 50 + i * 30);
+        ctx.lineTo(x + 45, 50 + i * 30);
+        ctx.stroke();
+
+    }
+
+}
+
+// TARGETS
+
+function drawTargets() {
+
+    targets.forEach((t, i) => {
+
+        ctx.strokeStyle = t.captured ? "#55ffbb" : "#6deaff";
+        ctx.lineWidth = 2;
+
+        ctx.strokeRect(t.x - 65, t.y - 55, 130, 110);
+
+        if (t.captured) {
+
+            ctx.fillStyle = "#55ffbb";
+            ctx.font = "bold 18px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("CAPTURED ✓", t.x, t.y);
+
+            return;
+
+        }
+
+        // Silhouette
+
+        ctx.fillStyle = "#020b13";
+
+        ctx.beginPath();
+        ctx.arc(t.x, t.y - 17, 19, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillRect(t.x - 17, t.y + 2, 34, 43);
+        ctx.fillRect(t.x - 32, t.y + 9, 15, 35);
+        ctx.fillRect(t.x + 17, t.y + 9, 15, 35);
+
+        ctx.fillStyle = "#c1efff";
+        ctx.font = "13px Arial";
+        ctx.textAlign = "center";
+
+        ctx.fillText(
+            level === 1 ? "TARGET" : "LANE " + (i + 1),
+            t.x,
+            t.y - 65
+        );
+
+    });
+
+}
+
+// APERTURE
+
+function drawAperture() {
+
+    const cx = aperture.x;
+    const cy = aperture.y;
+
+    // Outer ring
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 130, 0, Math.PI * 2);
+    ctx.strokeStyle = "#7bc7d6";
+    ctx.lineWidth = 9;
+    ctx.stroke();
+
+    // Blades
+
+    const opening = 25 + focus * 0.65;
+
+    for (let i = 0; i < 6; i++) {
+
+        const a = i * Math.PI / 3 + angle * Math.PI / 180;
+
+        ctx.beginPath();
+
+        ctx.moveTo(
+            cx + Math.cos(a) * opening,
+            cy + Math.sin(a) * opening
+        );
+
+        ctx.lineTo(
+            cx + Math.cos(a + 0.45) * 105,
+            cy + Math.sin(a + 0.45) * 105
+        );
+
+        ctx.lineTo(
+            cx + Math.cos(a + 1.05) * 105,
+            cy + Math.sin(a + 1.05) * 105
+        );
+
+        ctx.lineTo(
+            cx + Math.cos(a + 0.6) * opening,
+            cy + Math.sin(a + 0.6) * opening
+        );
+
+        ctx.closePath();
+
+        ctx.fillStyle = "#159bb0";
+        ctx.fill();
+
+        ctx.strokeStyle = "#78eaff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+    }
+
+    // Central crank
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 23, 0, Math.PI * 2);
+    ctx.fillStyle = "#e2bd68";
+    ctx.fill();
+
+    ctx.fillStyle = "#142a37";
+    ctx.font = "bold 10px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText("CRANK", cx, cy + 4);
+
+    // Direction indicator
+
+    const rad = angle * Math.PI / 180;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(
+        cx + Math.cos(rad) * 140,
+        cy + Math.sin(rad) * 140
+    );
+
+    ctx.strokeStyle = "#ffe18b";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+}
+
+// WATER
+
+function drawWater() {
+
+    if (water <= 0) return;
+
+    const height = water * 1.7;
+    const y = 500 - height;
+
+    ctx.fillStyle = "rgba(0,150,220,.4)";
+    ctx.fillRect(0, y, 900, height);
+
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+
+    for (let x = 0; x <= 900; x += 20) {
+        ctx.lineTo(x, y + Math.sin(x * .03 + elapsed * 3) * 5);
+    }
+
+    ctx.strokeStyle = "#52dfff";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    if (water >= 60) {
+        ctx.fillStyle = "#ffb45e";
+        ctx.font = "bold 17px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("WARNING: CONTROL LEVERS SUBMERGING!", 450, 365);
+    }
+
+}
+
+// PARTICLES
+
+function drawParticles() {
+
+    particles.forEach(p => {
+
+        ctx.globalAlpha = Math.max(0, p.life);
+
+        ctx.fillStyle = "#6effe1";
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+    });
+
+    ctx.globalAlpha = 1;
+
+}
+
+// DRAW
+
+function draw() {
+
+    ctx.clearRect(0, 0, 900, 500);
+
+    drawBackground();
+    drawWind();
+    drawTargets();
+    drawAperture();
+    drawWater();
+    drawParticles();
+
+    ctx.fillStyle = "white";
+    ctx.font = "bold 15px Arial";
+    ctx.textAlign = "left";
+
+    ctx.fillText("ANGLE: " + Math.round(angle) + "°", 20, 25);
+    ctx.fillText("FOCUS: " + Math.round(focus) + "%", 20, 50);
+    ctx.fillText("MOMENTUM: " + Math.round(momentum), 20, 75);
+
+    ctx.fillStyle = "#244b5c";
+    ctx.fillRect(20, 88, 140, 12);
+
+    ctx.fillStyle = "#4ee8dc";
+    ctx.fillRect(20, 88, focus * 1.4, 12);
+
+}
+
+// WIN / LOSE
+
+function finish(won, message) {
+
+    running = false;
+
+    cancelAnimationFrame(animation);
+
+    $("endTitle").textContent = won ? "MISSION COMPLETE!" : "GAME OVER";
+
+    $("endText").textContent =
+        message + " Final Score: " + score;
+
+    $("endScreen").classList.remove("hidden");
+
+    updateHUD();
+
+}
+
+// INITIAL DISPLAY
+
+draw();
+updateHUD();
+
+</script>
+
+</body>
+</html>
